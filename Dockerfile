@@ -41,6 +41,8 @@ RUN set -eux;  \
         libmagic1 \
         libcairo2 \
         libpango-1.0-0 \
+        libpcre2-8-0 \
+        libpcre2-dev \
         libpq-dev \
         gcc \
         graphviz \
