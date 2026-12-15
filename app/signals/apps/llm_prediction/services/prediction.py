@@ -2,12 +2,13 @@
 # Copyright (C) 2025 Delta10 B.V.
 from functools import lru_cache
 
+from django.conf import settings
 from django.db.models import QuerySet
 from django.utils.text import slugify
 from openai import OpenAI
 import json
 
-from signals import settings
+from signals.apps.api.ml_tool import decisions
 from signals.apps.llm_prediction.models import LlmResponse
 from signals.apps.signals.models import Category
 
@@ -97,6 +98,9 @@ def get_system_prompt() -> str:
 
 
 def get_prediction(text: str) -> LlmResponse:
+    if settings.LLM_IS_DECISIONS:
+        return decisions.predict(text)
+
     prompt = get_system_prompt()
 
     client = get_openai_client()
@@ -136,6 +140,10 @@ def resolve_prediction(prediction: LlmResponse) -> tuple[str, str]:
     prediction.main_category and prediction.sub_category are strings from the LLM.
     Returns actual Category slugs or fallback Overig/Overig.
     """
+    if isinstance(prediction, decisions.DecisionResponse):
+        # Decisions already matched the pair against active category slugs.
+        return prediction.main_category, prediction.sub_category
+
     main_slug = slugify(prediction.main_category or "")
     sub_slug = slugify(prediction.sub_category or "")
 

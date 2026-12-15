@@ -702,6 +702,8 @@ AUTOMATION_SET_STATE_DELAY = int(os.getenv("AUTOMATION_SET_STATE_DELAY", "0"))
 # LLM settings
 LLM_BACKGROUND_PREDICTION_ENABLED = os.getenv("LLM_BACKGROUND_PREDICTION_ENABLED", "False") in TRUE_VALUES
 LLM_FOREGROUND_PREDICTION_ENABLED = os.getenv("LLM_FOREGROUND_PREDICTION_ENABLED", "False") in TRUE_VALUES
+# Decisions uses the full endpoint URL instead of an OpenAI base URL.
+LLM_IS_DECISIONS = os.getenv("LLM_IS_DECISIONS", "False") in TRUE_VALUES
 LLM_API_URL = os.getenv("LLM_API_URL", None)
 LLM_API_KEY = os.getenv("LLM_API_KEY", None)
 LLM_MODEL = os.getenv("LLM_MODEL", "mistral-small-3.2-24b-instruct-2506")

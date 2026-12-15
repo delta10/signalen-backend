@@ -113,15 +113,16 @@ class MlPredictCategoryView(APIView):
         prediction = get_prediction(text)
 
         main_slug, sub_slug = resolve_prediction(prediction)
+        score = getattr(prediction, 'score', 1.0)
 
         data = {
             'hoofdrubriek': [
                 [settings.BACKEND_URL + f'/signals/v1/public/terms/categories/{main_slug}'],
-                [1.00],
+                [score],
             ],
             'subrubriek': [
                 [settings.BACKEND_URL + f'/signals/v1/public/terms/categories/{main_slug}/sub_categories/{sub_slug}'],
-                [1.00]
+                [score]
             ]
         }
 
