@@ -24,7 +24,7 @@ class TestSignalsSignalReceivers(TestCase):
             signal_obj=self.signal,
         )
 
-        mocked_tasks.apply_routing.delay.assert_called_once_with(
+        mocked_tasks.apply_routing.assert_called_once_with(
             self.signal.id
         )
 
@@ -35,7 +35,7 @@ class TestSignalsSignalReceivers(TestCase):
             signal_obj=self.signal,
         )
 
-        mocked_tasks.apply_routing.delay.assert_called_once_with(
+        mocked_tasks.apply_routing.assert_called_once_with(
             self.signal.id
         )
 
@@ -46,6 +46,6 @@ class TestSignalsSignalReceivers(TestCase):
             signal_obj=self.signal,
         )
 
-        mocked_tasks.apply_routing.delay.assert_called_once_with(
+        mocked_tasks.apply_routing.assert_called_once_with(
             self.signal.id
         )
