@@ -3,11 +3,13 @@
 from unittest.mock import patch
 
 import requests
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
+from django.urls import reverse
 from rest_framework.response import Response
 
-from signals.apps.classification.models import Classifier
+from signals.apps.classification.models import Classifier, PredictionSettings
 from signals.apps.signals.factories import CategoryFactory
 from signals.apps.signals.models import Category
 from signals.test.utils import SignalsBaseApiTestCase
@@ -18,6 +20,7 @@ class TestDecisionsPrediction(SignalsBaseApiTestCase):
     base = 'http://testserver/signals/v1/public/terms/categories'
 
     def setUp(self):
+        PredictionSettings.objects.update(use_decisions=True)
         CategoryFactory.create(parent__name='Street', name='lamp')
         self.post = self.enterContext(patch('signals.apps.api.ml_tool.decisions.requests.post'))
         self.post.return_value.status_code = 200
@@ -37,7 +40,7 @@ class TestDecisionsPrediction(SignalsBaseApiTestCase):
     def test_active_choices_and_probability(self):
         CategoryFactory.create(parent__name='Street', name='inactive', is_active=False)
         url = f'{self.base}/street'
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):  # Admin setting and active categories.
             prediction = self.predict()
         self.assertEqual(prediction, {
             'hoofdrubriek': [[url], [0.87]],
@@ -95,21 +98,49 @@ class TestDecisionsPrediction(SignalsBaseApiTestCase):
             self.assertEqual(response.status_code, 400)
         self.post.assert_not_called()
 
-    @override_settings(LLM_API_URL='')
     @patch('signals.apps.classification.views.MlPredictCategoryView.get_prediction_new_ml_proxy')
     def test_decisions_disabled_keeps_active_classifier(self, predict):
+        PredictionSettings.objects.update(use_decisions=False)
         Classifier.objects.create(name='Local', is_active=True)
         predict.return_value = Response({'source': 'classifier'})
-        with self.assertNumQueries(1):  # Only the active classifier lookup.
+        with self.assertNumQueries(2):  # Admin setting and active classifier.
             self.assertEqual(self.predict(), {'source': 'classifier'})
         self.post.assert_not_called()
 
     @override_settings(LLM_API_URL=None)
     @patch('signals.apps.classification.views.MlPredictCategoryView.ml_tool_client.predict')
-    def test_decisions_disabled_keeps_legacy_proxy(self, predict):
+    def test_missing_url_keeps_legacy_proxy(self, predict):
         Category.objects.filter(slug='overig').update(slug='Overig')
         unknown = [[f'{self.base}/unknown'], [0.2]]
         predict.return_value.status_code = 200
         predict.return_value.json.return_value = {'hoofdrubriek': unknown, 'subrubriek': unknown}
         self.assertEqual(self.predict()['subrubriek'], [[f'{self.base}/Overig/sub_categories/Overig'], [0.2]])
         self.post.assert_not_called()
+
+
+@override_settings(LLM_API_URL='https://provider.example/decisions')
+class TestPredictionSettings(SignalsBaseApiTestCase):
+    def test_admin_toggle(self):
+        self.client.force_login(self.superuser)
+        url = reverse('admin:classification_classifier_changelist')
+        self.assertContains(self.client.get(url), 'AI classificatie')
+        enable = {'_save_predictions': '1', 'use_decisions': 'on'}
+        self.assertFalse(PredictionSettings.decisions_enabled())
+        with self.settings(LLM_API_URL=''):
+            self.assertContains(self.client.post(url, enable), 'LLM_API_URL')
+        self.client.post(url, enable)
+        self.assertTrue(PredictionSettings.decisions_enabled())
+        self.client.post(url, {'_save_predictions': '1'})
+        self.assertFalse(PredictionSettings.decisions_enabled())
+
+    def test_classifier_view_permission_does_not_allow_changing_predictions(self):
+        user = self.user
+        user.is_staff = True
+        user.save()
+        user.user_permissions.add(Permission.objects.get(codename='view_classifier'))
+        self.client.force_login(user)
+        url = reverse('admin:classification_classifier_changelist')
+        self.assertNotContains(self.client.get(url), 'name="use_decisions"')
+        response = self.client.post(url, {'_save_predictions': '1', 'use_decisions': 'on'})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(PredictionSettings.decisions_enabled())

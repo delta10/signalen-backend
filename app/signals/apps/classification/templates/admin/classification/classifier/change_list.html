@@ -1,0 +1,17 @@
+{% extends "admin/change_list.html" %}
+{% load i18n %}
+
+{% block search %}
+  {% if prediction_form and not is_popup %}
+    <div id="toolbar">
+      <form method="post">
+        {% csrf_token %}
+        {{ prediction_form.use_decisions.errors }}
+        <label>{{ prediction_form.use_decisions }} {{ prediction_form.use_decisions.label }}</label>
+        <input type="submit" name="_save_predictions" value="{% translate 'Save' %}">
+        <div class="help">Signalen de meldingstekst naar een "System One AI model" en slaat het de classifier over.</div>
+      </form>
+    </div>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

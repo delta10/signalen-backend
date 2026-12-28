@@ -15,10 +15,9 @@ from signals.apps.api.ml_tool.client import MLToolClient
 from signals.apps.signals.models import Category
 import pickle
 
-from django.conf import settings
 from rest_framework import status
 
-from signals.apps.classification.models import Classifier
+from signals.apps.classification.models import Classifier, PredictionSettings
 
 
 @functools.lru_cache(maxsize=2)
@@ -114,7 +113,7 @@ class MlPredictCategoryView(APIView):
             return Response(status=status.HTTP_200_OK, data=data)
 
     def post(self, request, *args, **kwargs):
-        if settings.LLM_API_URL:
+        if PredictionSettings.decisions_enabled():
             text = request.data.get('text', '') if isinstance(request.data, dict) else ''
             (parent_slug, slug), score = decisions.predict(text)
             main_url = reverse('public-maincategory-detail', args=[parent_slug], request=request)
