@@ -7,16 +7,17 @@ from django.core.exceptions import ValidationError as DjangoCoreValidationError
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.reverse import reverse
 from rest_framework.views import APIView
 
+from signals.apps.api.ml_tool import decisions
 from signals.apps.api.ml_tool.client import MLToolClient
 from signals.apps.signals.models import Category
 import pickle
 
-from django.conf import settings
 from rest_framework import status
 
-from signals.apps.classification.models import Classifier
+from signals.apps.classification.models import Classifier, PredictionSettings
 
 
 @functools.lru_cache(maxsize=2)
@@ -31,20 +32,10 @@ def _load_models(classifier_pk):
 class MlPredictCategoryView(APIView):
     ml_tool_client = MLToolClient()
 
-    _default_category_url = None
-    default_category = None
-
-    def __init__(self, *args, **kwargs):
-        # When we cannot translate we return the 'overig-overig' category url
-        self.default_category = Category.objects.get(slug='overig', parent__isnull=False, parent__slug='overig')
-        super().__init__(*args, **kwargs)
-
-    @property
+    @functools.cached_property
     def default_category_url(self):
-        if not self._default_category_url and self.default_category:
-            request = self.request if self.request else None
-            self._default_category_url = self.default_category.get_absolute_url(request=request)
-        return self._default_category_url
+        category = Category.objects.select_related('parent').get(slug__iexact='overig', parent__slug__iexact='overig')
+        return category.get_absolute_url(request=self.request)
 
     def get_prediction_old_ml_proxy(self, request):
         # Default empty response
@@ -122,6 +113,16 @@ class MlPredictCategoryView(APIView):
             return Response(status=status.HTTP_200_OK, data=data)
 
     def post(self, request, *args, **kwargs):
+        if PredictionSettings.decisions_enabled():
+            text = request.data.get('text', '') if isinstance(request.data, dict) else ''
+            (parent_slug, slug), score = decisions.predict(text)
+            main_url = reverse('public-maincategory-detail', args=[parent_slug], request=request)
+            sub_url = reverse('public-subcategory-detail', args=[parent_slug, slug], request=request)
+            return Response({
+                'hoofdrubriek': [[main_url], [score]],
+                'subrubriek': [[sub_url], [score]],
+            })
+
         try:
             classifier = Classifier.objects.get(is_active=True)
             return self.get_prediction_new_ml_proxy(request, classifier)

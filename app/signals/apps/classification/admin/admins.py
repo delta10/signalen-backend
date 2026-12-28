@@ -1,13 +1,14 @@
 import pandas as pd
 from django.contrib import admin, messages
 from django import forms
+from django.core.exceptions import PermissionDenied
 from django.db.models import F
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, HttpResponse, HttpResponseRedirect
 from django.urls import reverse, path
 from django.utils.html import format_html
 from django.utils.text import slugify
 
-from signals.apps.classification.models import Classifier
+from signals.apps.classification.models import Classifier, PredictionSettings
 from signals.apps.classification.tasks import train_classifier
 import openpyxl
 
@@ -186,6 +187,9 @@ class TrainingSetAdmin(admin.ModelAdmin):
         )
 
 
+PredictionSettingsForm = forms.modelform_factory(PredictionSettings, fields=('use_decisions',))
+
+
 class ClassifierAdmin(admin.ModelAdmin):
     """
     Creating or disabling classifiers by hand in the Admin interface is disabled,
@@ -195,6 +199,25 @@ class ClassifierAdmin(admin.ModelAdmin):
     list_display = ('name', 'precision', 'recall', 'accuracy', 'is_active', )
     actions = ["activate_classifier"]
     readonly_fields = ('training_status', 'training_error', 'download_main_confusion_matrix', 'download_sub_confusion_matrix',)
+
+    def changelist_view(self, request, extra_context=None):
+        saving = '_save_predictions' in request.POST
+        can_change_settings = request.user.has_perm('classification.change_predictionsettings')
+        if not self.has_view_permission(request) or not can_change_settings:
+            if saving:
+                raise PermissionDenied
+            return super().changelist_view(request, extra_context)
+
+        form = PredictionSettingsForm(
+            request.POST if saving else None, instance=PredictionSettings.objects.get(pk=1)
+        )
+        if saving and form.is_valid():
+            settings = form.save()
+            self.log_change(request, settings, self.construct_change_message(request, form, None))
+            self.message_user(request, 'Instelling voor AI classificatie opgeslagen.')
+            return HttpResponseRedirect(request.get_full_path())
+
+        return super().changelist_view(request, {**(extra_context or {}), 'prediction_form': form})
 
     @admin.action(description="Maak deze classifier actief")
     def activate_classifier(self, request, queryset):
