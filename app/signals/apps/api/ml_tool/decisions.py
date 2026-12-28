@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 Delta10 B.V.
 import logging
+from functools import lru_cache
 
 import requests
 from django.conf import settings
@@ -14,39 +15,48 @@ logger = logging.getLogger(__name__)
 FALLBACK_CATEGORY = 'overig/overig'
 
 
-def _parse_decision(response: requests.Response, categories: dict[str, Category]) -> tuple[str, float]:
+@lru_cache(maxsize=1)
+def _prepare_categories(rows):
+    # Key the cache by the current rows so edits are visible on the next request.
+    slugs = {}
+    criteria = {}
+    for parent_slug, slug, parent_name, name, description in rows:
+        key = f'{parent_slug}/{slug}'.lower()
+        slugs[key] = (parent_slug, slug)
+        criteria[key] = f'{parent_name} > {name}. {description or ""}'.strip()
+
+    if FALLBACK_CATEGORY not in slugs:
+        raise ImproperlyConfigured('Decisions requires an active Overig / Overig category')
+    return slugs, criteria
+
+
+def _parse_decision(response: requests.Response) -> tuple[str, float]:
     answer = response.json()['answers']['category']
     choice = answer['choice']
+    if answer['type'] != 'choice' or not isinstance(choice, str):
+        raise ValueError('Invalid category decision')
+
     # The form uses the probability of the selected pair for both category levels.
     score = answer['probabilities'][choice]
-    if (
-        answer['type'] != 'choice'
-        or choice not in categories
-        or type(score) not in (int, float)
-        or not 0 <= score <= 1
-    ):
-        raise ValueError('Invalid category decision')
-    return choice, score
+    if type(score) not in (int, float) or not 0 <= score <= 1:
+        raise ValueError('Invalid category probability')
+    return choice.lower(), score
 
 
-def predict(text: str) -> tuple[Category, float]:
+def predict(text: str) -> tuple[tuple[str, str], float]:
     if not isinstance(text, str) or not text.strip() or len(text) > 3000:
         raise ValidationError('A description of 1 to 3000 characters is required.')
 
-    active_categories = Category.objects.select_related('parent').filter(
-        is_active=True, parent__is_active=True
+    # Loading Category instances also fetches the service level for every row.
+    rows = Category.objects.filter(is_active=True, parent__is_active=True).values_list(
+        'parent__slug', 'slug', 'parent__name', 'name', 'description'
     )
-    categories = {f'{category.parent.slug}/{category.slug}': category for category in active_categories}
-    if FALLBACK_CATEGORY not in categories:
-        raise ImproperlyConfigured('Decisions requires an active Overig / Overig category')
+    slugs, criteria = _prepare_categories(tuple(rows))
 
     question = {
         'type': 'choice',
         'instructions': f'Choose the best matching subcategory. If none matches, select {FALLBACK_CATEGORY}.',
-        'criteria': {
-            key: f'{category.parent.name} > {category.name}. {category.description or ""}'.strip()
-            for key, category in categories.items()
-        },
+        'criteria': criteria,
     }
 
     payload = {'state': text, 'questions': {'category': question}}
@@ -61,15 +71,11 @@ def predict(text: str) -> tuple[Category, float]:
             timeout=(0.5, 2.5),
             allow_redirects=False,
         )
-        if response.status_code != 200:
-            raise requests.HTTPError(response=response)
-
-        choice, score = _parse_decision(response, categories)
+        if response.status_code == 200:
+            choice, score = _parse_decision(response)
+            return slugs[choice], score
+        logger.warning('Category decision failed (HTTP %s)', response.status_code)
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-        reason = type(exc).__name__
-        if isinstance(exc, requests.HTTPError) and exc.response is not None:
-            reason = f'HTTP {exc.response.status_code}'
-        logger.warning('Category decision failed (%s)', reason)
-        choice, score = FALLBACK_CATEGORY, 0.0
+        logger.warning('Category decision failed (%s)', type(exc).__name__)
 
-    return categories[choice], score
+    return slugs[FALLBACK_CATEGORY], 0.0
